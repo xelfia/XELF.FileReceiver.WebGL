@@ -2,7 +2,13 @@
 [Tt]emp/
 [Oo]bj/
 [Bb]uilds/
+[Ll]ogs/
+[Uu]serSettings/
+
 Assets/AssetStoreTools*
+
+Assets/TextMesh Pro/*
+Assets/TextMesh Pro.meta
 
 # Visual Studio cache directory
 .vs/
@@ -33,3 +39,6 @@ sysinfo.txt
 # Builds
 *.apk
 *.unitypackage
+
+# Rider/JetBrains IDE
+.idea
