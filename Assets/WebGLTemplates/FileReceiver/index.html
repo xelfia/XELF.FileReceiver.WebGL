@@ -58,20 +58,112 @@
         updateBannerVisibility();
       }
 
-       // MODIFIED: Setup drag and drop functionality
+      // MODIFIED: Setup drag and drop functionality
       function setupDragAndDrop(unityInstance) {
-        canvas.addEventListener('dragover', (event) => {
-          event.preventDefault();
-        });
-        
-        canvas.addEventListener('drop', (event) => {
-          event.preventDefault();
-          const files = event.dataTransfer.files;
-          if (files.length > 0) {
-            const first = files[0];
-            unityInstance.SendMessage("FileReceiver", "FileSelected", window.URL.createObjectURL(first));
+          canvas.addEventListener('dragover', (event) => {
+              event.preventDefault();
+          });
+
+          canvas.addEventListener('drop', async (event) => {
+              event.preventDefault();
+
+              const items = event.dataTransfer.items;
+              if (!items || items.length === 0) {
+                  return;
+              }
+
+              try {
+                  const allFiles = [];
+
+                  // Process all dropped items (files and folders)
+                  for (let i = 0; i < items.length; i++) {
+                      const item = items[i];
+
+                      if (item.kind === 'file') {
+                          // Use modern File System Access API
+                          const handle = await item.getAsFileSystemHandle();
+
+                          if (handle.kind === 'file') {
+                              // Handle single file
+                              await processFileHandle(handle, '', allFiles);
+                          } else if (handle.kind === 'directory') {
+                              // Handle folder recursively
+                              await processDirectoryHandle(handle, '', allFiles);
+                          }
+                      }
+                  }
+
+                  // Send all files to Unity at once
+                  if (allFiles.length > 0) {
+                      sendAllFilesToUnity(allFiles, unityInstance);
+                  } else {
+                      unityShowBanner('No files found to process', 'warning');
+                  }
+              } catch (error) {
+                  console.error('Error processing dropped items:', error);
+                  unityShowBanner('Error processing files: ' + error.message, 'error');
+              }
+          });
+      }
+
+      // MODIFIED: Process a file handle
+      async function processFileHandle(fileHandle, path, allFiles) {
+          try {
+              const file = await fileHandle.getFile();
+              const fullPath = path ? path + '/' + file.name : file.name;
+
+              // Create a blob URL for the file
+              const blobUrl = URL.createObjectURL(file);
+
+              // Add file metadata to collection
+              allFiles.push({
+                  path: fullPath,
+                  url: blobUrl,
+                  name: file.name,
+                  size: file.size,
+                  type: file.type || 'application/octet-stream',
+                  lastModified: file.lastModified
+              });
+          } catch (error) {
+              console.error(`Error processing file ${fileHandle.name}:`, error);
           }
-        });
+      }
+
+      // MODIFIED: Process a directory handle recursively
+      async function processDirectoryHandle(directoryHandle, path, allFiles) {
+          try {
+              const fullPath = path ? path + '/' + directoryHandle.name : directoryHandle.name;
+
+              // Iterate through all entries in the directory
+              for await (const [name, handle] of directoryHandle.entries()) {
+                  if (handle.kind === 'file') {
+                      await processFileHandle(handle, fullPath, allFiles);
+                  } else if (handle.kind === 'directory') {
+                      await processDirectoryHandle(handle, fullPath, allFiles);
+                  }
+              }
+          } catch (error) {
+              console.error(`Error processing directory ${directoryHandle.name}:`, error);
+          }
+      }
+
+      // MODIFIED: Send all file metadata and blob URLs to Unity at once
+      function sendAllFilesToUnity(allFiles, unityInstance) {
+          try {
+              // Prepare files data as JSON
+              const filesData = {
+                  files: allFiles,
+                  count: allFiles.length
+              };
+
+              // Send to Unity as JSON string
+              const jsonString = JSON.stringify(filesData);
+              console.log(`Sending ${allFiles.length} file(s) to Unity`);
+              unityInstance.SendMessage("FileReceiver", "FilesSelected", jsonString);
+          } catch (error) {
+              console.error('Error sending files to Unity:', error);
+              unityShowBanner('Error sending files to Unity: ' + error.message, 'error');
+          }
       }
 
       var buildUrl = "Build";
