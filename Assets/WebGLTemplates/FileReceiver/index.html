@@ -32,7 +32,7 @@
     </div>
     <script>
       var canvas = document.querySelector("#unity-canvas");
-        
+
       // Shows a temporary message banner/ribbon for a few seconds, or
       // a permanent error message on top of the canvas if type=='error'.
       // If type=='warning', a yellow highlight color is used.
@@ -58,55 +58,68 @@
         updateBannerVisibility();
       }
 
-      // MODIFIED: Setup drag and drop functionality
+      //////////////////////////////////////////////
+      // CUSTOM MODIFICATION START: Setup drag and drop functionality
+      //////////////////////////////////////////////
       function setupDragAndDrop(unityInstance) {
-          canvas.addEventListener('dragover', (event) => {
-              event.preventDefault();
-          });
-
-          canvas.addEventListener('drop', async (event) => {
-              event.preventDefault();
-
-              const items = event.dataTransfer.items;
-              if (!items || items.length === 0) {
-                  return;
-              }
-
-              try {
-                  const allFiles = [];
-
-                  // Process all dropped items (files and folders)
-                  for (let i = 0; i < items.length; i++) {
-                      const item = items[i];
-
-                      if (item.kind === 'file') {
-                          // Use modern File System Access API
-                          const handle = await item.getAsFileSystemHandle();
-
-                          if (handle.kind === 'file') {
-                              // Handle single file
-                              await processFileHandle(handle, '', allFiles);
-                          } else if (handle.kind === 'directory') {
-                              // Handle folder recursively
-                              await processDirectoryHandle(handle, '', allFiles);
-                          }
-                      }
-                  }
-
-                  // Send all files to Unity at once
-                  if (allFiles.length > 0) {
-                      sendAllFilesToUnity(allFiles, unityInstance);
-                  } else {
-                      unityShowBanner('No files found to process', 'warning');
-                  }
-              } catch (error) {
-                  console.error('Error processing dropped items:', error);
-                  unityShowBanner('Error processing files: ' + error.message, 'error');
-              }
-          });
+          canvas.addEventListener('dragover', async (event) => handleDragOver(event, unityInstance));
+          canvas.addEventListener('drop', async (event) => handleDrop(event, unityInstance));
       }
 
-      // MODIFIED: Process a file handle
+      async function handleDragOver(event, unityInstance) {
+          event.preventDefault();
+      }
+
+      async function handleDrop(event, unityInstance) {
+          event.preventDefault();
+
+          const items = event.dataTransfer.items;
+          if (!items || items.length === 0) {
+              return;
+          }
+
+          try {
+              const allFiles = [];
+
+              // Check if modern File System Access API is available
+              // It is available in Chromium, but not yet available in Firefox and Safari.
+              const useModernAPI = items[0].getAsFileSystemHandle !== undefined;
+
+              // Process all dropped items (files and folders)
+              for (let i = 0; i < items.length; i++) {
+                  const item = items[i];
+                  if (item.kind !== 'file') {
+                      return;
+                  }
+
+                  if (useModernAPI) {
+                      const handle = await item.getAsFileSystemHandle();
+
+                      if (handle.kind === 'file') {
+                          await processFileHandle(handle, '', allFiles);
+                      } else if (handle.kind === 'directory') {
+                          await processDirectoryHandle(handle, '', allFiles);
+                      }
+                  } else {
+                      const entry = item.webkitGetAsEntry();
+                      if (entry) {
+                          await processEntryLegacy(entry, '', allFiles);
+                      }
+                  }
+              }
+
+              // Send all files to Unity at once
+              if (allFiles.length > 0) {
+                  sendAllFilesToUnity(allFiles, unityInstance);
+              } else {
+                  unityShowBanner('No files found to process', 'warning');
+              }
+          } catch (error) {
+              console.error('Error processing dropped items:', error);
+              unityShowBanner('Error processing files: ' + error.message, 'error');
+          }
+      }
+
       async function processFileHandle(fileHandle, path, allFiles) {
           try {
               const file = await fileHandle.getFile();
@@ -129,12 +142,10 @@
           }
       }
 
-      // MODIFIED: Process a directory handle recursively
       async function processDirectoryHandle(directoryHandle, path, allFiles) {
           try {
               const fullPath = path ? path + '/' + directoryHandle.name : directoryHandle.name;
 
-              // Iterate through all entries in the directory
               for await (const [name, handle] of directoryHandle.entries()) {
                   if (handle.kind === 'file') {
                       await processFileHandle(handle, fullPath, allFiles);
@@ -147,7 +158,6 @@
           }
       }
 
-      // MODIFIED: Send all file metadata and blob URLs to Unity at once
       function sendAllFilesToUnity(allFiles, unityInstance) {
           try {
               // Prepare files data as JSON
@@ -165,6 +175,74 @@
               unityShowBanner('Error sending files to Unity: ' + error.message, 'error');
           }
       }
+
+      async function processEntryLegacy(entry, path, allFiles) {
+          if (entry.isFile) {
+              await processFileEntryLegacy(entry, path, allFiles);
+          } else if (entry.isDirectory) {
+              await processDirectoryEntryLegacy(entry, path, allFiles);
+          }
+      }
+
+      async function processFileEntryLegacy(fileEntry, path, allFiles) {
+          return new Promise((resolve, reject) => {
+              fileEntry.file((file) => {
+                  try {
+                      const fullPath = path ? path + '/' + file.name : file.name;
+                      const blobUrl = URL.createObjectURL(file);
+
+                      allFiles.push({
+                          path: fullPath,
+                          url: blobUrl,
+                          name: file.name,
+                          size: file.size,
+                          type: file.type || 'application/octet-stream',
+                          lastModified: file.lastModified
+                      });
+                      resolve();
+                  } catch (error) {
+                      console.error(`Error processing file ${file.name}:`, error);
+                      resolve(); // Continue even if one file fails
+                  }
+              }, (error) => {
+                  console.error(`Error reading file entry:`, error);
+                  resolve(); // Continue even if one file fails
+              });
+          });
+      }
+
+      async function processDirectoryEntryLegacy(directoryEntry, path, allFiles) {
+          const fullPath = path ? path + '/' + directoryEntry.name : directoryEntry.name;
+          const reader = directoryEntry.createReader();
+
+          return new Promise((resolve, reject) => {
+              const readEntries = async () => {
+                  reader.readEntries(async (entries) => {
+                      if (entries.length === 0) {
+                          // All entries have been read
+                          resolve();
+                          return;
+                      }
+
+                      // Process all entries in this batch
+                      for (const entry of entries) {
+                          await processEntryLegacy(entry, fullPath, allFiles);
+                      }
+
+                      // Continue reading (readEntries may need to be called multiple times)
+                      await readEntries();
+                  }, (error) => {
+                      console.error(`Error reading directory ${directoryEntry.name}:`, error);
+                      resolve(); // Continue even if one directory fails
+                  });
+              };
+
+              readEntries();
+          });
+      }
+      //////////////////////////////////////////////
+      // CUSTOM MODIFICATION END
+      //////////////////////////////////////////////
 
       var buildUrl = "Build";
       var loaderUrl = buildUrl + "/{{{ LOADER_FILENAME }}}";
@@ -260,7 +338,8 @@
                   unityInstance.SetFullscreen(1);
                 };
 
-                setupDragAndDrop(unityInstance); // MODIFIED: Setup drag and drop after Unity loads
+                // CUSTOM MODIFICATION: Setup drag and drop after Unity loads
+                setupDragAndDrop(unityInstance);
 
 #if DEVELOPMENT_PLAYER
                 // Unloading web content from DOM so that browser GC can run can be tricky to get right.

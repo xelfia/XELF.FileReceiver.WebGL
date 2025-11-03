@@ -1,7 +1,6 @@
 ﻿using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Linq;
 using UnityEngine;
 using UnityEngine.Networking;
 
@@ -9,11 +8,13 @@ using UnityEngine.Networking;
  * Shows info of files that have been dragged to the canvas.
  */
 public class FileReceiverStats : MonoBehaviour {
+    [Serializable]
     public class FilesData {
         public List<FileData> files;
         public int count;
     }
-    
+
+    [Serializable]
     public class FileData {
         public string path;
         public string url;
@@ -32,30 +33,36 @@ public class FileReceiverStats : MonoBehaviour {
      * See index.html of WebGLTemplate
      */
     public void FilesSelected(string jsonData) {
+        FilesData filesData = null;
         try {
-            FilesData filesData = JsonUtility.FromJson<FilesData>(jsonData);
+            filesData = JsonUtility.FromJson<FilesData>(jsonData);
+        } catch (Exception e) {
+            Error.text = $"JSON Parse Error: {e.Message}";
+            Debug.LogException(e);
+        }
 
+        try {
             Debug.Log($"Received {filesData.count} file(s)");
-            if (filesData.count <= 0)
-            {
+            if (filesData.count <= 0) {
                 return;
             }
-            
+
             // Display summary
             long totalSize = 0;
             foreach (var file in filesData.files) {
-                Debug.Log($"  - path: '{file.path}', type: {file.type}, size: {file.size} bytes, last modified: {file.lastModified}, url: {file.url}");
+                Debug.Log(
+                    $"  - path: '{file.path}', type: {file.type}, size: {FormatBytes(file.size)}, last modified: {file.lastModified}, url: {file.url}");
                 totalSize += file.size;
             }
 
             Url.text = filesData.count == 1 ? filesData.files[0].url : $"Total files: {filesData.count}";
-            Size.text = $"Total file size: {totalSize} bytes ({FormatBytes(totalSize)})";
+            Size.text = $"Total file size: {FormatBytes(totalSize)}";
             Error.text = "Success";
 
-            StartCoroutine(LoadFile(filesData.files.FirstOrDefault()));
+            StartCoroutine(LoadFile(filesData.files[0]));
         } catch (Exception e) {
-            Error.text = $"JSON Parse Error: {e.Message}";
-            Debug.LogError($"Failed to parse files data: {e.Message}");
+            Error.text = $"Error processing files: {e.Message}";
+            Debug.LogException(e);
         }
     }
 
@@ -78,15 +85,14 @@ public class FileReceiverStats : MonoBehaviour {
     }
 
     private IEnumerator LoadFile(FileData fileData) {
-        using (UnityWebRequest www = UnityWebRequest.Get(fileData.url)) {
-            yield return www.SendWebRequest();
+        using UnityWebRequest www = UnityWebRequest.Get(fileData.url);
+        yield return www.SendWebRequest();
 
-            if (www.result == UnityWebRequest.Result.Success) {
-                Debug.Log($"Successfully loaded: {fileData.path} ({www.downloadHandler.data.Length} bytes)");
-                ProcessFileByType(fileData, www.downloadHandler.data);
-            } else {
-                Debug.LogError($"Failed to load {fileData.path}: {www.error}");
-            }
+        if (www.result == UnityWebRequest.Result.Success) {
+            Debug.Log($"Successfully loaded: {fileData.path} ({www.downloadHandler.data.Length} bytes)");
+            ProcessFileByType(fileData, www.downloadHandler.data);
+        } else {
+            Debug.LogError($"Failed to load {fileData.path}: {www.error}");
         }
     }
 
@@ -98,6 +104,7 @@ public class FileReceiverStats : MonoBehaviour {
             order++;
             len = len / 1024;
         }
+
         return $"{len:0.##} {sizes[order]}";
     }
 }
